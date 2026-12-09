@@ -228,7 +228,9 @@ Pesannya ada di `message`.
 ## Aplikasi Contoh
 
 Folder [`example/`](example) berisi aplikasi demo dengan `image_picker` (kamera dan galeri) yang
-menampilkan foto, skor deteksi, waktu proses, dan 128 angka encoding.
+menampilkan foto, skor deteksi, waktu proses, dan 128 angka encoding. Setelah itu, isi token Bearer dan
+NIK/no. kartu, lalu tekan **Verifikasi ke FRISTA (match2)** untuk `POST /frista-api/face/match2`
+(klien ada di `example/lib/frista_client.dart`).
 
 ```bash
 cd example
