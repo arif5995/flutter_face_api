@@ -167,20 +167,25 @@ VClaim tidak tertanam di aplikasi.
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 
-Future<Map<String, dynamic>?> recognition(String token, List<double> encoding) async {
+/// Verifikasi wajah terhadap NIK (16 digit) atau no. kartu BPJS (13 digit).
+Future<Map<String, dynamic>?> verify(String token, String id, List<double> encoding) async {
   final r = await http.post(
-    Uri.parse('https://frista.bpjs-kesehatan.go.id/frista-api/face/recognition2'),
+    Uri.parse('https://frista.bpjs-kesehatan.go.id/frista-api/face/match2'),
     headers: {
+      'Accept': '*/*',
       'Authorization': 'Bearer $token',
       'Content-Type': 'application/json',
     },
-    body: jsonEncode({'encoding': encoding}),
+    body: jsonEncode({'id': id, 'encoding': encoding}),
   );
   return jsonDecode(r.body) as Map<String, dynamic>?;
 }
 ```
 
-Untuk `match2`, kirim `{"id": "<NIK 16 digit / no. kartu 13 digit>", "encoding": [...]}`.
+Respons `match2` berisi `status` (`true`/`false`), `message`, dan `data`. Saat cocok, `data` memuat
+`match_id`, `nama`, `nik`, `nokartu`, dan `score`. Saat tidak cocok, `data.distance` tersedia.
+
+Endpoint lain yang memakai encoding: `recognition2` (kirim `{"encoding": [...]}` saja, tanpa ID).
 Untuk `upload2`, kirim `{"id": "...", "kanal": "fktl" | "fktp", "encoding": [...]}`.
 
 > Hati-hati: `upload` dan `upload2` mendaftarkan data biometrik ke server BPJS. Gunakan hanya untuk
