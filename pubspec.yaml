@@ -1,0 +1,26 @@
+name: face_api_flutter
+description: >-
+  Reusable Flutter wrapper around face-api.js. Computes the 128-float face
+  descriptor (dlib ResNet) from an image, offline, via a bundled WebView.
+  Compatible with the encoding format expected by BPJS FRISTA.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.13.5
+  flutter: ">=3.22.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  webview_flutter: ^4.10.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  assets:
+    - assets/face_api/
+    - assets/face_api/models/
