@@ -2,7 +2,7 @@
 
 Package Flutter untuk menghitung **descriptor wajah (128 angka desimal)** yang kompatibel dengan
 [face-api.js](https://github.com/justadudewhohacks/face-api.js), langsung di perangkat, secara native
-dan tanpa koneksi internet. **Saat ini hanya Android.**
+dan tanpa koneksi internet. Mendukung **Android** (ML Kit) dan **iOS** (Apple Vision).
 
 Format hasilnya sama dengan `detection.descriptor` di face-api.js, sehingga dapat dipakai sebagai
 field `encoding` pada API **BPJS Kesehatan FRISTA** (mis. `/face/recognition2`, `/face/match2`,
@@ -65,7 +65,7 @@ dependencies:
 
 Lalu jalankan `flutter pub get`.
 
-**Persyaratan:** Flutter >= 3.22, Dart ^3.13.5, Android `minSdk` sesuai syarat `tflite_flutter` dan ML Kit.
+**Persyaratan:** Flutter >= 3.22, Dart ^3.13.5, Android `minSdk` sesuai syarat `tflite_flutter` dan ML Kit, iOS 13 ke atas.
 
 ## Pengaturan Platform
 
@@ -98,7 +98,20 @@ Jika foto diambil dari kamera, tambahkan juga `<uses-permission android:name="an
 
 ### iOS
 
-Belum didukung. `computeDescriptor` melempar `FaceApiException`.
+Deteksi wajah memakai Apple Vision (kode native di `ios/`), sedangkan landmark dan descriptor
+dihitung oleh TFLite seperti di Android. Tidak ada pengaturan tambahan selain izin kamera atau galeri
+di `ios/Runner/Info.plist`:
+
+```xml
+<key>NSCameraUsageDescription</key>
+<string>Kamera dipakai untuk mengambil foto wajah.</string>
+<key>NSPhotoLibraryUsageDescription</key>
+<string>Galeri dipakai untuk memilih foto wajah.</string>
+```
+
+Untuk menjalankan aplikasi contoh di iPhone, pilih Development Team Anda di Xcode
+(`example/ios/Runner.xcworkspace`, target Runner, Signing & Capabilities). Pertama kali,
+`pod install` mengunduh TensorFlow Lite dan bisa memakan waktu lama.
 
 ## Penggunaan
 
@@ -228,8 +241,8 @@ flutter_face_api/
 
 ## Status
 
-Diuji di emulator Android (`flutter analyze`, test, dan dua foto uji). Belum diuji lengkap di HP
-sungguhan. iOS belum didukung.
+Diuji di emulator Android (`flutter analyze`, test, dan dua foto uji). Di iOS, diuji di iPhone
+sungguhan: descriptor berhasil dihitung dan dicocokkan lewat FRISTA `match2`.
 
 ## Lisensi
 

@@ -3,6 +3,7 @@ import 'dart:math';
 import 'dart:typed_data';
 import 'dart:ui' show Rect;
 
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart';
 
 import 'face_descriptor.dart';
@@ -11,9 +12,10 @@ import 'face_pipeline.dart';
 
 /// Computes face-api.js compatible descriptors natively (ML Kit + TFLite).
 ///
-/// Android only for now. Create one controller, call [computeDescriptor] as often
+/// Android uses ML Kit, iOS uses Apple Vision for detection. Create one controller, call [computeDescriptor] as often
 /// as needed, then [dispose] it.
 class FaceApiController {
+  static const _vision = MethodChannel('face_api_flutter/vision');
   FaceDetector? _detector;
   FacePipeline? _pipeline;
   Future<void>? _initFuture;
@@ -26,7 +28,7 @@ class FaceApiController {
   Future<void> initialize() => _initFuture ??= _init();
 
   Future<void> _init() async {
-    if (!Platform.isAndroid) throw FaceApiException('Saat ini hanya Android yang didukung');
+    if (!Platform.isAndroid && !Platform.isIOS) throw FaceApiException('Hanya Android dan iOS yang didukung');
     try {
       final pipeline = await FacePipeline.load();
       if (_disposed) {
@@ -34,7 +36,7 @@ class FaceApiController {
         return;
       }
       _pipeline = pipeline;
-      _detector = FaceDetector(options: FaceDetectorOptions(performanceMode: FaceDetectorMode.accurate));
+      if (Platform.isAndroid) _detector = FaceDetector(options: FaceDetectorOptions(performanceMode: FaceDetectorMode.accurate));
     } catch (e) {
       throw FaceApiException('Gagal memuat model: $e');
     }
@@ -55,11 +57,25 @@ class FaceApiController {
       temp = await Directory.systemTemp.createTemp('face_api');
       final file = await File('${temp.path}/image').writeAsBytes(imageBytes);
       _checkDisposed();
-      final faces = await _detector!.processImage(InputImage.fromFilePath(file.path));
+      final List<Rect> boxes;
+      if (Platform.isIOS) {
+        final raw = await _vision.invokeListMethod<Map>('detectFaces', file.path) ?? const [];
+        boxes = [
+          for (final m in raw)
+            Rect.fromLTWH(
+              (m['x'] as num).toDouble() * image.width,
+              (m['y'] as num).toDouble() * image.height,
+              (m['width'] as num).toDouble() * image.width,
+              (m['height'] as num).toDouble() * image.height,
+            ),
+        ];
+      } else {
+        boxes = (await _detector!.processImage(InputImage.fromFilePath(file.path))).map((f) => f.boundingBox).toList();
+      }
       _checkDisposed();
-      if (faces.isEmpty) return null;
+      if (boxes.isEmpty) return null;
 
-      final rect = faces.map((f) => f.boundingBox).reduce((a, b) => a.width * a.height >= b.width * b.height ? a : b);
+      final rect = boxes.reduce((a, b) => a.width * a.height >= b.width * b.height ? a : b);
       final face = Box.clipped(rect.left, rect.top, rect.width, rect.height, image);
       if (min(face.width, face.height) <= 0) return null;
 

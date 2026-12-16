@@ -1,7 +1,7 @@
 name: face_api_flutter
 description: >-
   Computes the 128-float face descriptor of face-api.js (dlib ResNet) natively
-  and offline, using ML Kit and TensorFlow Lite. Android only for now.
+  and offline, using ML Kit and TensorFlow Lite. Android (ML Kit) and iOS (Apple Vision).
   Compatible with the encoding format expected by BPJS FRISTA.
 version: 0.2.0
 publish_to: none
@@ -22,5 +22,9 @@ dev_dependencies:
   flutter_lints: ^6.0.0
 
 flutter:
+  plugin:
+    platforms:
+      ios:
+        pluginClass: FaceApiFlutterPlugin
   assets:
     - assets/tflite/
