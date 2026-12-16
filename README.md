@@ -53,6 +53,8 @@ dependencies:
   face_api_flutter:
     git:
       url: https://github.com/arif5995/flutter_face_api.git
+      # Engine native masih di branch ini. Hapus baris `ref` setelah di-merge ke main.
+      ref: feat/native-pipeline
 ```
 
 Atau dari folder lokal:
@@ -115,11 +117,68 @@ Untuk menjalankan aplikasi contoh di iPhone, pilih Development Team Anda di Xcod
 
 ## Penggunaan
 
-```dart
-import 'package:face_api_flutter/face_api_flutter.dart';
+### Langkah singkat
 
-class _MyPageState extends State<MyPage> {
+1. Pasang package ([Instalasi](#instalasi)) lalu ikuti [Pengaturan Platform](#pengaturan-platform): dua pengaturan untuk Android, izin kamera di `Info.plist` untuk iOS.
+2. Tambahkan package untuk mengambil foto dan mengirim data: `flutter pub add image_picker http`.
+3. Buat satu `FaceApiController`.
+4. Ambil foto, lalu panggil `computeDescriptor(bytes)`.
+5. Kirim `hasil.descriptor` sebagai `encoding` ke FRISTA.
+6. Panggil `dispose()` saat halaman ditutup.
+
+### Inti pemakaian
+
+```dart
+final face = FaceApiController();
+
+final hasil = await face.computeDescriptor(fotoBytes); // Uint8List JPEG/PNG
+if (hasil != null) {
+  final List<double> encoding = hasil.descriptor; // tepat 128 angka
+}
+
+await face.dispose();
+```
+
+### Contoh halaman lengkap
+
+Salin ke `lib/main.dart`. Token dan NIK di sini diberikan saat menjalankan aplikasi, hanya untuk
+percobaan:
+
+```bash
+flutter run --release --dart-define=FRISTA_TOKEN=<token> --dart-define=PESERTA_ID=<nik_atau_no_kartu>
+```
+
+```dart
+import 'dart:convert';
+
+import 'package:face_api_flutter/face_api_flutter.dart';
+import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+import 'package:image_picker/image_picker.dart';
+
+const token = String.fromEnvironment('FRISTA_TOKEN');
+const pesertaId = String.fromEnvironment('PESERTA_ID');
+
+void main() => runApp(const MaterialApp(home: VerifikasiPage()));
+
+class VerifikasiPage extends StatefulWidget {
+  const VerifikasiPage({super.key});
+
+  @override
+  State<VerifikasiPage> createState() => _VerifikasiPageState();
+}
+
+class _VerifikasiPageState extends State<VerifikasiPage> {
   final _face = FaceApiController();
+  String _status = 'Tekan tombol untuk mengambil foto.';
+  bool _sibuk = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // Muat model lebih awal supaya foto pertama tidak lambat.
+    _face.initialize().catchError((Object e) => _tampil('$e'));
+  }
 
   @override
   void dispose() {
@@ -127,26 +186,75 @@ class _MyPageState extends State<MyPage> {
     super.dispose();
   }
 
-  Future<void> _proses(Uint8List fotoBytes) async {
-    try {
-      final hasil = await _face.computeDescriptor(fotoBytes);
+  void _tampil(String teks) {
+    if (mounted) setState(() => _status = teks);
+  }
 
+  Future<void> _verifikasi() async {
+    // Selalu pakai foto baru: FRISTA menolak foto yang identik dengan kiriman sebelumnya.
+    final foto = await ImagePicker().pickImage(
+      source: ImageSource.camera,
+      preferredCameraDevice: CameraDevice.front,
+      maxWidth: 1280,
+      imageQuality: 90,
+    );
+    if (foto == null || !mounted) return;
+
+    setState(() => _sibuk = true);
+    try {
+      final hasil = await _face.computeDescriptor(await foto.readAsBytes());
       if (hasil == null) {
-        // Wajah tidak terdeteksi, minta pengguna mengambil foto ulang.
+        _tampil('Wajah tidak terdeteksi. Ambil foto ulang.');
         return;
       }
 
-      final List<double> encoding = hasil.descriptor; // tepat 128 angka
+      final r = await http.post(
+        Uri.parse('https://frista.bpjs-kesehatan.go.id/frista-api/face/match2'),
+        headers: {
+          'Accept': '*/*',
+          'Authorization': 'Bearer $token',
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode({'id': pesertaId, 'encoding': hasil.descriptor}),
+      );
+      if (r.statusCode != 200) {
+        _tampil('Gagal: HTTP ${r.statusCode}');
+        return;
+      }
+      final body = jsonDecode(r.body) as Map<String, dynamic>;
+      _tampil('${body['status'] == true ? 'Cocok' : 'Tidak cocok'}: ${body['message']}');
     } on FaceApiException catch (e) {
-      print(e.message);
+      _tampil(e.message);
+    } catch (e) {
+      _tampil('Gagal menghubungi server: $e');
+    } finally {
+      if (mounted) setState(() => _sibuk = false);
     }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Verifikasi Wajah')),
+      body: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (_sibuk) const CircularProgressIndicator(),
+            Padding(padding: const EdgeInsets.all(16), child: Text(_status, textAlign: TextAlign.center)),
+            FilledButton(onPressed: _sibuk ? null : _verifikasi, child: const Text('Ambil foto')),
+          ],
+        ),
+      ),
+    );
   }
 }
 ```
 
 Catatan:
-- Model dimuat saat pemakaian pertama. Untuk memuatnya lebih awal, panggil `await _face.initialize()`.
-- Satu controller bisa dipakai berulang kali. Panggil `dispose()` saat sudah tidak dibutuhkan.
+- Tanpa `initialize()`, model dimuat saat `computeDescriptor` pertama.
+- Satu controller bisa dipakai berulang kali. Jangan buat controller baru untuk tiap foto.
+- Jangan menanam token atau kredensial di aplikasi rilis. Ambil token lewat backend Anda.
 - Upgrade dari 0.1.0: hapus `FaceApiHost`, `network_security_config`, dan pemakaian `score`.
 
 ## Contoh Mengirim ke FRISTA
