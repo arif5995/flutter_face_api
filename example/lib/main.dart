@@ -35,11 +35,13 @@ class _DemoPageState extends State<DemoPage> {
   @override
   void initState() {
     super.initState();
-    _face.ready.then((_) {
-      if (mounted) setState(() => _modelsReady = true);
-    }).catchError((Object e) {
-      if (mounted) setState(() => _error = e.toString());
-    });
+    _face.ready
+        .then((_) {
+          if (mounted) setState(() => _modelsReady = true);
+        })
+        .catchError((Object e) {
+          if (mounted) setState(() => _error = e.toString());
+        });
   }
 
   @override
@@ -108,80 +110,73 @@ class _DemoPageState extends State<DemoPage> {
     final r = _result;
     return Scaffold(
       appBar: AppBar(title: const Text('face_api_flutter demo')),
-      body: Stack(
+      body: ListView(
+        padding: const EdgeInsets.all(16),
         children: [
-          ListView(
-            padding: const EdgeInsets.all(16),
+          Text(_modelsReady ? 'Model siap.' : 'Memuat model...'),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _tokenCtrl,
+            obscureText: true,
+            decoration: const InputDecoration(labelText: 'Token Bearer FRISTA', border: OutlineInputBorder()),
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _idCtrl,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(
+              labelText: 'NIK (16 digit) / No. Kartu BPJS (13 digit)',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 8),
+          const SizedBox(height: 4),
+          Row(
             children: [
-              Text(_modelsReady ? 'Model siap.' : 'Memuat model...'),
-              const SizedBox(height: 16),
-              TextField(
-                controller: _tokenCtrl,
-                obscureText: true,
-                decoration: const InputDecoration(
-                  labelText: 'Token Bearer FRISTA',
-                  border: OutlineInputBorder(),
-                ),
+              FilledButton.icon(
+                onPressed: _modelsReady && !_busy ? () => _pick(ImageSource.camera) : null,
+                icon: const Icon(Icons.photo_camera),
+                label: const Text('Kamera'),
               ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: _idCtrl,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                  labelText: 'NIK (16 digit) / No. Kartu BPJS (13 digit)',
-                  border: OutlineInputBorder(),
-                ),
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                onPressed: _modelsReady && !_busy ? () => _pick(ImageSource.gallery) : null,
+                icon: const Icon(Icons.photo_library),
+                label: const Text('Galeri'),
               ),
-              const SizedBox(height: 8),
-              const SizedBox(height: 4),
-              Row(children: [
-                FilledButton.icon(
-                  onPressed: _modelsReady && !_busy ? () => _pick(ImageSource.camera) : null,
-                  icon: const Icon(Icons.photo_camera),
-                  label: const Text('Kamera'),
-                ),
-                const SizedBox(width: 8),
-                OutlinedButton.icon(
-                  onPressed: _modelsReady && !_busy ? () => _pick(ImageSource.gallery) : null,
-                  icon: const Icon(Icons.photo_library),
-                  label: const Text('Galeri'),
-                ),
-              ]),
-              if (_busy) const Padding(padding: EdgeInsets.all(16), child: LinearProgressIndicator()),
-              if (_error != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 12),
-                  child: Text(_error!, style: const TextStyle(color: Colors.red)),
-                ),
-              if (_image != null) Padding(padding: const EdgeInsets.only(top: 12), child: Image.file(_image!, height: 260)),
-              if (r != null) ...[
-                const SizedBox(height: 12),
-                Text('Skor deteksi: ${r.score.toStringAsFixed(3)}  |  ${_elapsed?.inMilliseconds} ms'),
-                Text('Jumlah angka: ${r.descriptor.length}'),
-                const SizedBox(height: 12),
-                FilledButton.icon(
-                  onPressed: _matching ? null : _verify,
-                  icon: const Icon(Icons.verified_user),
-                  label: const Text('Verifikasi ke FRISTA (match2)'),
-                ),
-                if (_matching) const Padding(padding: EdgeInsets.only(top: 8), child: LinearProgressIndicator()),
-                if (_matchError != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Text(_matchError!, style: const TextStyle(color: Colors.red)),
-                  ),
-                if (_match != null) _MatchCard(result: _match!),
-                const SizedBox(height: 8),
-                const Text('Encoding (kirim sebagai "encoding" ke FRISTA):'),
-                SelectableText(
-                  r.descriptor.map((e) => e.toStringAsFixed(6)).join(', '),
-                  style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
-                ),
-              ],
             ],
           ),
-          // Required: hidden WebView that runs face-api.js.
-          Positioned(left: 0, bottom: 0, child: FaceApiHost(controller: _face)),
+          if (_busy) const Padding(padding: EdgeInsets.all(16), child: LinearProgressIndicator()),
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Text(_error!, style: const TextStyle(color: Colors.red)),
+            ),
+          if (_image != null) Padding(padding: const EdgeInsets.only(top: 12), child: Image.file(_image!, height: 260)),
+          if (r != null) ...[
+            const SizedBox(height: 12),
+            Text('Waktu proses: ${_elapsed?.inMilliseconds} ms'),
+            Text('Jumlah angka: ${r.descriptor.length}'),
+            const SizedBox(height: 12),
+            FilledButton.icon(
+              onPressed: _matching ? null : _verify,
+              icon: const Icon(Icons.verified_user),
+              label: const Text('Verifikasi ke FRISTA (match2)'),
+            ),
+            if (_matching) const Padding(padding: EdgeInsets.only(top: 8), child: LinearProgressIndicator()),
+            if (_matchError != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(_matchError!, style: const TextStyle(color: Colors.red)),
+              ),
+            if (_match != null) _MatchCard(result: _match!),
+            const SizedBox(height: 8),
+            const Text('Encoding (kirim sebagai "encoding" ke FRISTA):'),
+            SelectableText(
+              r.descriptor.map((e) => e.toStringAsFixed(6)).join(', '),
+              style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
+            ),
+          ],
         ],
       ),
     );
@@ -204,15 +199,9 @@ class _MatchCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              result.success ? 'Cocok' : 'Tidak berhasil',
-              style: const TextStyle(fontWeight: FontWeight.bold),
-            ),
+            Text(result.success ? 'Cocok' : 'Tidak berhasil', style: const TextStyle(fontWeight: FontWeight.bold)),
             Text('HTTP ${result.httpCode}  |  ${result.message}'),
-            if (d != null) ...[
-              const SizedBox(height: 6),
-              for (final e in d.entries) Text('${e.key}: ${e.value}'),
-            ],
+            if (d != null) ...[const SizedBox(height: 6), for (final e in d.entries) Text('${e.key}: ${e.value}')],
           ],
         ),
       ),

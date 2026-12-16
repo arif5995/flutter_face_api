@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<script src="face-api.min.js"></script>
+<pre id="out"></pre>
+<script>
+(async () => {
+  try {
+    await faceapi.nets.faceLandmark68Net.loadFromUri('/models');
+    const face = (await (await fetch('face.ref.json')).json()).input; // 150x150x3
+    const crop = [];
+    for (let y = 19; y < 131; y++)
+      for (let x = 19; x < 131; x++)
+        for (let c = 0; c < 3; c++) crop.push(face[(y * 150 + x) * 3 + c]);
+    let seed = 1;
+    const noise = crop.map(() => (seed = (seed * 16807) % 2147483647) % 256);
+
+    const cases = [];
+    for (const [name, input] of [['wajah', crop], ['acak', noise]]) {
+      const tensor = faceapi.tf.tensor3d(input, [112, 112, 3]);
+      const netInput = await faceapi.toNetInput(tensor);
+      const out = faceapi.nets.faceLandmark68Net.runNet(netInput);
+      cases.push({ name, input, output: Array.from(await out.data()) });
+    }
+    await fetch('/result', { method: 'POST', body: JSON.stringify(cases) });
+  } catch (e) {
+    await fetch('/result', { method: 'POST', body: JSON.stringify({ error: String(e.stack) }) });
+  }
+})();
+</script>

@@ -1,116 +1,91 @@
-import 'dart:async';
-import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 import 'dart:ui' show Rect;
 
-import 'package:webview_flutter/webview_flutter.dart';
+import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart';
 
-import 'asset_server.dart';
 import 'face_descriptor.dart';
+import 'face_math.dart';
+import 'face_pipeline.dart';
 
-/// Runs face-api.js inside a hidden WebView and exposes it as a Dart API.
+/// Computes face-api.js compatible descriptors natively (ML Kit + TFLite).
 ///
-/// 1. Create one controller (e.g. in a State or a provider).
-/// 2. Put a [FaceApiHost] in the widget tree with that controller.
-/// 3. `await controller.ready`, then call [computeDescriptor].
+/// Android only for now. Create one controller, call [computeDescriptor] as often
+/// as needed, then [dispose] it.
 class FaceApiController {
-  FaceApiController() {
-    webViewController = WebViewController()
-      ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..addJavaScriptChannel('FaceApi', onMessageReceived: (m) => _onMessage(m.message));
-  }
-
-  /// The underlying controller, consumed by [FaceApiHost].
-  late final WebViewController webViewController;
-
-  final AssetServer _server = AssetServer();
-  final Completer<void> _ready = Completer<void>();
-  final Map<int, Completer<FaceDescriptor?>> _pending = {};
+  FaceDetector? _detector;
+  FacePipeline? _pipeline;
   Future<void>? _initFuture;
-  int _nextId = 0;
+  bool _disposed = false;
 
   /// Completes when the models are loaded; completes with an error if loading fails.
-  Future<void> get ready => _ready.future;
+  Future<void> get ready => initialize();
 
-  /// Starts the local server and loads the page. Safe to call more than once.
+  /// Loads the models. Safe to call more than once.
   Future<void> initialize() => _initFuture ??= _init();
 
   Future<void> _init() async {
+    if (!Platform.isAndroid) throw FaceApiException('Saat ini hanya Android yang didukung');
     try {
-      await _server.start();
-      await webViewController.loadRequest(Uri.parse('http://127.0.0.1:${_server.port}/'));
+      final pipeline = await FacePipeline.load();
+      if (_disposed) {
+        pipeline.close();
+        return;
+      }
+      _pipeline = pipeline;
+      _detector = FaceDetector(options: FaceDetectorOptions(performanceMode: FaceDetectorMode.accurate));
     } catch (e) {
-      if (!_ready.isCompleted) _ready.completeError(FaceApiException('Gagal memulai engine: $e'));
+      throw FaceApiException('Gagal memuat model: $e');
     }
   }
 
-  /// Detects the most confident face in [imageBytes] (JPEG/PNG) and returns its
+  /// Detects the largest face in [imageBytes] (JPEG/PNG) and returns its
   /// 128-float descriptor, or `null` when no face is found.
-  ///
-  /// [minConfidence] is the detector threshold. Images are downscaled so that
-  /// the longest side is at most [maxSize] pixels before detection.
-  Future<FaceDescriptor?> computeDescriptor(
-    Uint8List imageBytes, {
-    double minConfidence = 0.5,
-    int maxSize = 640,
-    Duration timeout = const Duration(seconds: 30),
-  }) async {
+  Future<FaceDescriptor?> computeDescriptor(Uint8List imageBytes) async {
+    _checkDisposed();
     await initialize();
-    await ready;
+    _checkDisposed();
 
-    final id = _nextId++;
-    final completer = Completer<FaceDescriptor?>();
-    _pending[id] = completer;
+    Directory? temp;
+    try {
+      final image = await decodeImage(imageBytes);
 
-    final url = _server.putImage(id, imageBytes);
-    await webViewController.runJavaScript(
-      'compute($id, ${jsonEncode(url)}, $minConfidence, $maxSize);',
-    );
+      // ML Kit reads from a file so that EXIF orientation is applied.
+      temp = await Directory.systemTemp.createTemp('face_api');
+      final file = await File('${temp.path}/image').writeAsBytes(imageBytes);
+      _checkDisposed();
+      final faces = await _detector!.processImage(InputImage.fromFilePath(file.path));
+      _checkDisposed();
+      if (faces.isEmpty) return null;
 
-    return completer.future.timeout(timeout, onTimeout: () {
-      _pending.remove(id);
-      throw FaceApiException('Waktu habis saat memproses wajah');
-    });
-  }
+      final rect = faces.map((f) => f.boundingBox).reduce((a, b) => a.width * a.height >= b.width * b.height ? a : b);
+      final face = Box.clipped(rect.left, rect.top, rect.width, rect.height, image);
+      if (min(face.width, face.height) <= 0) return null;
 
-  void _onMessage(String raw) {
-    final msg = jsonDecode(raw) as Map<String, dynamic>;
-    switch (msg['type']) {
-      case 'ready':
-        if (!_ready.isCompleted) _ready.complete();
-      case 'initError':
-        if (!_ready.isCompleted) {
-          _ready.completeError(FaceApiException('Gagal memuat model: ${msg['message']}'));
-        }
-      case 'result':
-        final completer = _pending.remove(msg['id'] as int);
-        if (completer == null) return;
-        if (msg['error'] != null) {
-          completer.completeError(FaceApiException(msg['error'] as String));
-        } else if (msg['found'] != true) {
-          completer.complete(null);
-        } else {
-          final b = msg['box'] as Map<String, dynamic>;
-          completer.complete(FaceDescriptor(
-            descriptor: (msg['descriptor'] as List).map((e) => (e as num).toDouble()).toList(),
-            score: (msg['score'] as num).toDouble(),
-            box: Rect.fromLTWH(
-              (b['x'] as num).toDouble(),
-              (b['y'] as num).toDouble(),
-              (b['width'] as num).toDouble(),
-              (b['height'] as num).toDouble(),
-            ),
-          ));
-        }
+      return FaceDescriptor(
+        descriptor: _pipeline!.describe(image, face).toList(),
+        box: Rect.fromLTWH(face.x.toDouble(), face.y.toDouble(), face.width.toDouble(), face.height.toDouble()),
+      );
+    } on FaceApiException {
+      rethrow;
+    } catch (e) {
+      throw FaceApiException('Gagal memproses gambar: $e');
+    } finally {
+      // The temporary file holds a face photo, so always remove it.
+      await temp?.delete(recursive: true);
     }
   }
 
-  /// Stops the local server and fails any pending requests.
+  void _checkDisposed() {
+    if (_disposed) throw FaceApiException('Controller di-dispose');
+  }
+
+  /// Releases the models and the detector.
   Future<void> dispose() async {
-    for (final c in _pending.values) {
-      c.completeError(FaceApiException('Controller di-dispose'));
-    }
-    _pending.clear();
-    await _server.stop();
+    if (_disposed) return;
+    _disposed = true;
+    _pipeline?.close();
+    await _detector?.close();
   }
 }

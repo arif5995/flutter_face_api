@@ -1,4 +1,4 @@
-/// Flutter wrapper around face-api.js that computes 128-float face descriptors.
+/// Native face descriptors (128 floats) compatible with face-api.js.
 library;
 
 export 'src/face_api_controller.dart';

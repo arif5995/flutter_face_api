@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<script src="face-api.min.js"></script>
+<script>
+const post = (data) => fetch('/result', { method: 'POST', body: JSON.stringify(data) });
+(async () => {
+  try {
+    for (const n of ['ssdMobilenetv1', 'faceLandmark68Net', 'faceRecognitionNet'])
+      await faceapi.nets[n].loadFromUri('/models');
+    const out = {};
+    for (const name of await (await fetch('list.json')).json()) {
+      const img = await faceapi.fetchImage('photos/' + encodeURIComponent(name));
+      const det = await faceapi.detectSingleFace(img).withFaceLandmarks().withFaceDescriptor();
+      if (!det) continue;
+      const b = det.detection.box.floor();
+      out[name] = {
+        box: [b.x, b.y, b.width, b.height],
+        landmarks: det.landmarks.positions.flatMap(p => [p.x, p.y]),
+        descriptor: Array.from(det.descriptor),
+      };
+    }
+    await post(out);
+  } catch (e) {
+    await post({ error: String(e.stack) });
+  }
+})();
+</script>

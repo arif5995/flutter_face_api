@@ -1,8 +1,8 @@
 # face_api_flutter
 
-Package Flutter yang membungkus [face-api.js](https://github.com/justadudewhohacks/face-api.js)
-untuk menghitung **descriptor wajah (128 angka desimal)** dari sebuah foto, langsung di perangkat
-dan tanpa koneksi internet.
+Package Flutter untuk menghitung **descriptor wajah (128 angka desimal)** yang kompatibel dengan
+[face-api.js](https://github.com/justadudewhohacks/face-api.js), langsung di perangkat, secara native
+dan tanpa koneksi internet. **Saat ini hanya Android.**
 
 Format hasilnya sama dengan `detection.descriptor` di face-api.js, sehingga dapat dipakai sebagai
 field `encoding` pada API **BPJS Kesehatan FRISTA** (mis. `/face/recognition2`, `/face/match2`,
@@ -25,23 +25,24 @@ field `encoding` pada API **BPJS Kesehatan FRISTA** (mis. `/face/recognition2`, 
 ## Fitur
 
 - Menghasilkan descriptor wajah 128 float dari gambar JPEG/PNG.
-- Berjalan offline: `face-api.js` v0.22.2 dan model sudah dibundel di `assets/` (sekitar 13 MB).
-- Model yang dipakai: SSD MobileNet v1 (deteksi), Face Landmark 68, dan Face Recognition (ResNet).
+- Offline: deteksi wajah dengan ML Kit, landmark dan recognition dengan TensorFlow Lite.
+- Bobot model sama dengan face-api.js, dikonversi ke TFLite (sekitar 24 MB di `assets/tflite/`).
 - API sederhana berbasis `Future`: `computeDescriptor(bytes)` mengembalikan `FaceDescriptor?`.
 - Hasil berupa `List<double>` yang siap di-`jsonEncode` sebagai `encoding`.
-- Gambar diperkecil otomatis sebelum deteksi agar lebih cepat dan hemat memori.
 
 ## Cara Kerja
 
-1. Controller menjalankan server HTTP kecil di `127.0.0.1` (port acak) yang menyajikan aset
-   `face-api.js` dan model dari bundel aplikasi.
-2. Sebuah WebView tersembunyi membuka halaman tersebut dan memuat model.
-3. Saat `computeDescriptor` dipanggil, gambar diteruskan ke WebView, lalu face-api.js mendeteksi
-   satu wajah paling yakin dan menghitung descriptor-nya.
-4. Hasilnya dikirim kembali ke Dart lewat JavaScript channel.
+1. ML Kit mencari wajah. Kalau ada beberapa, yang terbesar dipakai.
+2. Model landmark 68 titik berjalan di atas potongan wajah.
+3. Wajah dipotong ulang dengan aturan alignment face-api.js v0.22.2.
+4. Model recognition (ResNet) menghasilkan 128 angka.
 
-Server lokal dipakai karena WebView memblokir `fetch()` dari `file://`, padahal face-api.js
-memuat bobot model dengan `fetch()`.
+### Seberapa sama dengan face-api.js
+
+Model TFLite sama dengan versi face-api.js. Selisih yang tersisa terutama karena kotak wajah ML Kit
+berbeda dari detektor SSD milik face-api.js. Pada dua foto uji, jarak Euclidean terhadap face-api.js
+adalah **0,07** dan **0,15**. Dua foto belum cukup untuk menggambarkan semua kondisi, dan penerimaan
+oleh FRISTA perlu diuji dengan foto baru (server menolak foto yang identik dengan kiriman sebelumnya).
 
 ## Instalasi
 
@@ -64,48 +65,40 @@ dependencies:
 
 Lalu jalankan `flutter pub get`.
 
-**Persyaratan:** Flutter >= 3.22, Dart ^3.13.5, Android `minSdk` 21 ke atas, iOS sesuai syarat `webview_flutter`.
+**Persyaratan:** Flutter >= 3.22, Dart ^3.13.5, Android `minSdk` sesuai syarat `tflite_flutter` dan ML Kit.
 
 ## Pengaturan Platform
 
 ### Android
 
-Karena aset disajikan lewat HTTP ke `127.0.0.1`, Android 9+ perlu diizinkan memakai cleartext
-ke alamat itu.
+Dua pengaturan **wajib** di aplikasi pemakai. Contohnya ada di `example/android/`.
 
-1. Buat `android/app/src/main/res/xml/network_security_config.xml`:
+1. Build release: tanpa aturan ini R8 merusak ML Kit (`NullPointerException`). Buat
+   `android/app/proguard-rules.pro`:
 
-   ```xml
-   <?xml version="1.0" encoding="utf-8"?>
-   <network-security-config>
-     <domain-config cleartextTrafficPermitted="true">
-       <domain includeSubdomains="false">127.0.0.1</domain>
-     </domain-config>
-   </network-security-config>
+   ```
+   -keep class com.google.mlkit.** { *; }
+   -keep class com.google.android.gms.internal.mlkit_** { *; }
    ```
 
-2. Pada tag `<application>` di `AndroidManifest.xml`, tambahkan:
+2. Target JVM `tflite_flutter`. Di `android/build.gradle.kts`, sebelum blok
+   `evaluationDependsOn`:
 
-   ```xml
-   android:networkSecurityConfig="@xml/network_security_config"
+   ```kotlin
+   subprojects {
+       if (name == "tflite_flutter") {
+           tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+               compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_11)
+           }
+       }
+   }
    ```
 
 Jika foto diambil dari kamera, tambahkan juga `<uses-permission android:name="android.permission.CAMERA"/>`.
 
 ### iOS
 
-Tambahkan di `ios/Runner/Info.plist`:
-
-```xml
-<key>NSAppTransportSecurity</key>
-<dict>
-  <key>NSAllowsLocalNetworking</key>
-  <true/>
-</dict>
-```
-
-Jika memakai kamera atau galeri, tambahkan juga `NSCameraUsageDescription` dan
-`NSPhotoLibraryUsageDescription`.
+Belum didukung. `computeDescriptor` melempar `FaceApiException`.
 
 ## Penggunaan
 
@@ -131,32 +124,17 @@ class _MyPageState extends State<MyPage> {
       }
 
       final List<double> encoding = hasil.descriptor; // tepat 128 angka
-      print('Skor deteksi: ${hasil.score}');
     } on FaceApiException catch (e) {
       print(e.message);
     }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Stack(
-      children: [
-        // ... UI Anda ...
-
-        // Wajib: WebView tersembunyi yang menjalankan face-api.js.
-        // Biarkan tetap ada selama computeDescriptor dipakai.
-        Positioned(left: 0, bottom: 0, child: FaceApiHost(controller: _face)),
-      ],
-    );
   }
 }
 ```
 
 Catatan:
-- `FaceApiHost` harus berada di widget tree selama controller dipakai.
-- Pemuatan model memerlukan beberapa detik pertama kali. `computeDescriptor` menunggu otomatis.
-  Untuk menampilkan status, gunakan `await _face.ready`.
+- Model dimuat saat pemakaian pertama. Untuk memuatnya lebih awal, panggil `await _face.initialize()`.
 - Satu controller bisa dipakai berulang kali. Panggil `dispose()` saat sudah tidak dibutuhkan.
+- Upgrade dari 0.1.0: hapus `FaceApiHost`, `network_security_config`, dan pemakaian `score`.
 
 ## Contoh Mengirim ke FRISTA
 
@@ -197,38 +175,26 @@ Untuk `upload2`, kirim `{"id": "...", "kanal": "fktl" | "fktp", "encoding": [...
 
 | Anggota | Keterangan |
 |---------|------------|
-| `Future<void> initialize()` | Menyalakan server lokal dan memuat halaman. Dipanggil otomatis oleh `FaceApiHost`; aman dipanggil berulang. |
-| `Future<void> ready` | Selesai ketika model sudah dimuat. Berisi error (`FaceApiException`) jika gagal. |
-| `Future<FaceDescriptor?> computeDescriptor(Uint8List bytes, {double minConfidence = 0.5, int maxSize = 640, Duration timeout = const Duration(seconds: 30)})` | Mendeteksi wajah paling yakin dan mengembalikan descriptor-nya, atau `null` jika tidak ada wajah. |
-| `Future<void> dispose()` | Menghentikan server lokal dan menggagalkan permintaan yang masih berjalan. |
-| `WebViewController webViewController` | Controller WebView, dipakai oleh `FaceApiHost`. |
-
-Parameter `computeDescriptor`:
-- `minConfidence`: ambang keyakinan detektor (0 sampai 1). Naikkan untuk mengurangi salah deteksi.
-- `maxSize`: sisi terpanjang gambar (piksel) setelah diperkecil sebelum deteksi.
-- `timeout`: batas waktu; jika lewat akan melempar `FaceApiException`.
-
-### `FaceApiHost`
-
-Widget tak terlihat (1x1 piksel, transparan) yang menampung WebView. Wajib diberi `controller`.
+| `Future<void> initialize()` | Memuat model. Aman dipanggil berulang. |
+| `Future<void> ready` | Sama dengan `initialize()`. |
+| `Future<FaceDescriptor?> computeDescriptor(Uint8List bytes)` | Descriptor wajah terbesar, atau `null` jika tidak ada wajah. |
+| `Future<void> dispose()` | Melepas model dan detektor. |
 
 ### `FaceDescriptor`
 
 | Field | Tipe | Keterangan |
 |-------|------|------------|
 | `descriptor` | `List<double>` | 128 angka, dipakai sebagai `encoding` |
-| `score` | `double` | Skor keyakinan deteksi (0 sampai 1) |
-| `box` | `Rect` | Kotak wajah pada koordinat gambar asli |
+| `box` | `Rect` | Kotak wajah pada koordinat gambar |
 
 ### `FaceApiException`
 
-Dilempar saat engine gagal dimulai, model gagal dimuat, gambar tidak terbaca, atau waktu habis.
-Pesannya ada di `message`.
+Dilempar saat platform tidak didukung, model gagal dimuat, atau gambar gagal diproses.
 
 ## Aplikasi Contoh
 
 Folder [`example/`](example) berisi aplikasi demo dengan `image_picker` (kamera dan galeri) yang
-menampilkan foto, skor deteksi, waktu proses, dan 128 angka encoding. Setelah itu, isi token Bearer dan
+menampilkan foto, waktu proses, dan 128 angka encoding. Setelah itu, isi token Bearer dan
 NIK/no. kartu, lalu tekan **Verifikasi ke FRISTA (match2)** untuk `POST /frista-api/face/match2`
 (klien ada di `example/lib/frista_client.dart`).
 
@@ -237,43 +203,33 @@ cd example
 flutter run
 ```
 
-Konfigurasi Android (izin kamera dan `network_security_config`) serta iOS (`Info.plist`)
-sudah disiapkan di aplikasi contoh.
+Konfigurasi Android (izin kamera, `proguard-rules.pro`, dan target JVM) sudah disiapkan di aplikasi contoh.
 
 ## Pemecahan Masalah
 
-- **Tetap "Memuat model..." (Android):** periksa `network_security_config` dan atribut
-  `android:networkSecurityConfig` di `AndroidManifest.xml`. Tanpa itu, Android memblokir
-  HTTP ke `127.0.0.1`.
-- **Hasil selalu `null`:** wajah tidak terdeteksi. Pastikan wajah menghadap kamera, cukup terang,
-  dan tidak terlalu kecil. Coba turunkan `minConfidence`.
-- **`FaceApiException: Waktu habis`:** perangkat lambat atau gambar terlalu besar. Perkecil
-  `maxSize` atau perbesar `timeout`.
-- **Encoding ditolak server:** pastikan panjangnya tepat 128 dan berasal dari package ini.
-  Model embedding lain (mis. MobileFaceNet) menghasilkan ruang vektor berbeda dan tidak cocok
-  dengan database FRISTA.
-- **Wajah bukan manusia:** detektor dilatih pada wajah manusia, sehingga objek lain umumnya tidak terdeteksi.
+- **`NullPointerException` hanya di build release:** `proguard-rules.pro` belum dipasang.
+- **Build gagal "Inconsistent JVM-target":** pasang pengaturan target JVM di atas.
+- **Hasil selalu `null`:** wajah tidak terdeteksi. Pastikan wajah menghadap kamera dan cukup terang.
+- **FRISTA menjawab "foto yang identik":** gunakan foto baru.
+- **Encoding ditolak server:** pastikan panjangnya 128. Model embedding lain (mis. MobileFaceNet)
+  tidak cocok dengan database FRISTA.
 
 ## Struktur Repo
 
 ```
 flutter_face_api/
-├── lib/
-│   ├── face_api_flutter.dart        # export publik
-│   └── src/
-│       ├── face_api_controller.dart # API utama
-│       ├── face_api_host.dart       # widget WebView tersembunyi
-│       ├── face_descriptor.dart     # model hasil dan exception
-│       └── asset_server.dart        # server HTTP loopback
-├── assets/face_api/                 # index.html, face-api.min.js, models/
-├── example/                         # aplikasi demo
+├── lib/src/                # controller, pipeline, alignment, model hasil
+├── assets/tflite/          # landmark68.tflite, recognition.tflite
+├── assets/face_api/        # face-api.js dan bobot asli (acuan konversi, tidak dibundel)
+├── poc/                    # skrip konversi, verifikasi, dan aplikasi benchmark
+├── example/                # aplikasi demo
 └── test/
 ```
 
 ## Status
 
-Package lolos `flutter analyze` dan aplikasi contoh berhasil dibuild sebagai debug APK.
-Pengujian di perangkat Android/iOS sungguhan belum dilakukan, jadi laporkan jika menemukan masalah.
+Diuji di emulator Android (`flutter analyze`, test, dan dua foto uji). Belum diuji lengkap di HP
+sungguhan. iOS belum didukung.
 
 ## Lisensi
 

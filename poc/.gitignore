@@ -1,0 +1,3 @@
+.venv/
+*.tflite
+*.ref.json
